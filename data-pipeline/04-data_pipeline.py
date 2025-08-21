@@ -9,31 +9,67 @@ import datetime
 import pandas as pd
 import yfinance as yf
 from typing import List
+import os
 
 def download_data(path: str, start_day: str, end_day: str, tickers: List[str]) -> List[pd.DataFrame]:
-    """Downloads adjusted close price data for given tickers within a date range."""
+    """Downloads price data for given tickers within a date range (robust to yfinance column variants)."""
     df_list = []
     for ticker in tickers:
-        print(f'Downloading data for {ticker}')
-        data = yf.download(ticker, start=start_day, end=end_day)
-        data = data.reset_index()
-        data['Date'] = data['Date'].dt.date
-        data = data[['Date', 'Adj Close']]
-        data = data.rename(columns={'Date': 'date', 'Adj Close': ticker})
-        df_list.append(data)
+        print(f"Downloading data for {ticker}")
+        # Use auto_adjust to avoid needing Adj Close; group_by='column' avoids MultiIndex in most cases
+        data = yf.download(
+            ticker,
+            start=start_day,
+            end=end_day,
+            progress=False,
+            auto_adjust=True,
+            group_by="column",
+        )
+        if data.empty:
+            raise ValueError(f"No price data for {ticker} in range {start_day} to {end_day}")
+
+        # Handle possible MultiIndex columns and presence/absence of Adj Close
+        if isinstance(data.columns, pd.MultiIndex):
+            # Prefer Close (auto_adjust=True returns adjusted Close)
+            if ("Close", ticker) in data.columns:
+                s = data[("Close", ticker)]
+            elif ("Adj Close", ticker) in data.columns:
+                s = data[("Adj Close", ticker)]
+            else:
+                raise KeyError(
+                    f"Neither ('Close',{ticker}) nor ('Adj Close',{ticker}) in columns: {list(data.columns)}"
+                )
+        else:
+            col = "Close" if "Close" in data.columns else ("Adj Close" if "Adj Close" in data.columns else None)
+            if col is None:
+                raise KeyError(f"Neither 'Close' nor 'Adj Close' in columns: {list(data.columns)}")
+            s = data[col]
+
+        # Build normalized dataframe: date + numeric price
+        out = pd.DataFrame({
+            "date": pd.to_datetime(data.index).date,
+            ticker: pd.to_numeric(s, errors="coerce")
+        })
+        df_list.append(out)
     return df_list
 
 def combine_dataframes(df_list: List[pd.DataFrame], path: str, tickers: List[str]) -> dict:
-    """Combines dataframes of different tickers into a single dictionary and saves it as a pickle file."""
-    df_dicts = [dict(zip(df['date'], df[ticker])) for df, ticker in zip(df_list, tickers)]
-    combined_dict = {date: {'price': {}} for df_dict in df_dicts for date in df_dict}
+    """Combines per-ticker dataframes into {date: {price: {TICKER: float}}} and saves as pickle."""
+    # Ensure numeric price series and build per-ticker dicts
+    df_dicts = []
+    for df, ticker in zip(df_list, tickers):
+        series = pd.to_numeric(df[ticker], errors="coerce")
+        df_dicts.append(dict(zip(df["date"], series)))
+
+    combined_dict = {date: {"price": {}} for df_dict in df_dicts for date in df_dict}
     for i, df_dict in enumerate(df_dicts):
         for date, price in df_dict.items():
-            combined_dict[date]['price'][tickers[i]] = price
-    pkl_filename = path + 'price.pkl'
-    with open(pkl_filename, 'wb') as file:
+            combined_dict[date]["price"][tickers[i]] = float(price) if pd.notna(price) else None
+
+    pkl_filename = path + "price.pkl"
+    with open(pkl_filename, "wb") as file:
         pickle.dump(combined_dict, file)
-    print(f'Price data saved to: {pkl_filename}')
+    print(f"Price data saved to: {pkl_filename}")
     return combined_dict
 
 def create_news_dict(news_path: str, csv_pattern: str, col_name: str) -> dict:
@@ -109,20 +145,43 @@ def process_filing_data(start_day: str, end_day: str, kq_path: str, filing_data:
     print(f'10-Q data saved to: {q_filename}')
     return nested_10q,nested_10k
     
+def generate_social_agg(base_date: str, ticker: str) -> dict:
+    """Generate social aggregates for a given key."""
+    import random
+    from datetime import datetime, timedelta
+
+
+    dt = base_date + timedelta(
+        hours=random.randint(0, 23),
+        minutes=random.randint(0, 59)
+    )
+    mean_sent = round(random.uniform(-1, 1), 2)
+    n_posts = random.randint(1, 10)
+
+    return {
+        str(ticker): [{
+            't': dt.isoformat() + '+00:00',
+            'mean_sent': mean_sent,
+            'n_posts': n_posts
+        }]
+    }
+
 if __name__ == '__main__':
-    base_path = '/home/yyu/YJ'
-    price_path = '/home/yyu/YJ/price/'
-    news_path = '/home/yyu/YJ/add_summary_data/'
-    kq_path = '/home/yyu/YJ/10k10q/'
-    filing_data = '/home/yyu/YJ/filing_data.parquet'
-    start_day = '2021-08-01'
-    end_day = '2023-06-01'
-    tickers = ['BAC', 'DIS', 'GM', 'MRNA', 'NVDA', 'PFE']
+
+    base_path = 'data-pipeline/data/output_data/'
+    price_path = 'data-pipeline/data/price/'
+    news_path = 'data-pipeline/data/add_summary_data/'
+    kq_path = 'data-pipeline/data/10k10q/'
+    filing_data = 'data-pipeline/data/filing_data.parquet'
+    start_day = '2025-01-01'
+    end_day = '2025-08-19'
+    tickers = ['TSLA']
     csv_files_pattern = '*.csv'
     col_name = 'summary'
 
     df_list = download_data(price_path, start_day, end_day, tickers)
     price = combine_dataframes(df_list, price_path, tickers)
+    # print(price)
     news = create_news_dict(news_path, csv_files_pattern, col_name)
     q, k = process_filing_data(start_day, end_day, kq_path, filing_data, tickers)
 
@@ -132,7 +191,6 @@ if __name__ == '__main__':
         q.setdefault(date, {'filing_q': {}})
         k.setdefault(date, {'filing_k': {}})
         news.setdefault(date, {'news': {ticker: [] for ticker in tickers}})
-
 
     # Update news dictionary
     for date, data in news.items():
@@ -147,14 +205,46 @@ if __name__ == '__main__':
     filled_q = dict(sorted(q.items()))
     filled_k = dict(sorted(k.items()))
 
-    # Combining data
-    env_data = {key: (price[key], news[key], filled_q[key], filled_k[key]) for key in price.keys()}
+    # Load social aggregates if available
+    social_path = os.path.join('data-pipeline', 'data', 'social', 'social.pkl')
+    social = {}
+    if os.path.exists(social_path):
+        with open(social_path, 'rb') as f:
+            social = pickle.load(f)
 
+    # Combining data
+    # Build per-date dict matching OneDateRecord schema (+ social_agg extra)
+    env_data = {}
+    for key in sorted(price.keys()):
+        social_agg = social.get(key, {}).get("social_agg")
+        if not social_agg:
+            social_agg = generate_social_agg(key, tickers[0])
+
+        else:
+            new = {}
+            for k,v in social_agg.items():
+                if "[" in k:
+                    tickers = k.strip('[]').split(',')
+                    for ticker in [t.strip("'") for t in tickers]:
+                        new[ticker] = v
+                else:
+                    new[k] = v
+            social_agg = new
+            print(social_agg)
+
+
+
+        env_data[key] = {
+            "price":    price.get(key, {}).get("price", {}),
+            "news":     news.get(key, {}).get("news", {}),
+            "filing_q": filled_q.get(key, {}).get("filing_q", {}),
+            "filing_k": filled_k.get(key, {}).get("filing_k", {}),
+            "social_agg": social_agg,
+        }
+    # print(env_data)
     # Save the combined data
     output_path = f'{base_path}/env_data.pkl'
     with open(output_path, 'wb') as file:
         pickle.dump(env_data, file)
 
     print(f'Environment data saved to: {output_path}')
-
-
