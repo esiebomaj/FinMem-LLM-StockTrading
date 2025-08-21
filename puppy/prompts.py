@@ -3,13 +3,14 @@ short_memory_id_desc = "The id of the short-term information."
 mid_memory_id_desc = "The id of the mid-term information."
 long_memory_id_desc = "The id of the long-term information."
 reflection_memory_id_desc = "The id of the reflection-term information."
+social_memory_id_desc = "The id of the social signals information."
 train_memory_id_extract_prompt = "Provide the piece of information  related the most to the investment decisions from mainstream sources such as the investment suggestions major fund firms such as ARK, Two Sigma, Bridgewater Associates, etc. in the {memory_layer} memory?"
 test_memory_id_extract_prompt = "Provide the piece of information related most to your investment decisions in the {memory_layer} memory?"
 
 # trade summary
 train_trade_reason_summary = "Given a professional trader's trading suggestion, can you explain to me why the trader drive such a decision with the information provided to you?"
 test_trade_reason_summary = "Given the information of text and the summary of the stock price movement. Please explain the reason why you make the investment decision."
-test_invest_action_choice = "Given the information, please make an investment decision: buy the stock, sell, and hold the stock"
+test_invest_action_choice = "Given the information, choose exactly one: buy, sell, or hold (lowercase, no extra words)."
 
 # investment info
 train_investment_info_prefix = "The current date is {cur_date}. Here are the observed financial market facts: for {symbol}, the price difference between the next trading day and the current trading day is: {future_record}\n\n"
@@ -28,26 +29,47 @@ test_momentum_explanation = """The information below provides a summary of stock
         """
 
 # prompts
-train_prompt = """Given the following information, can you explain to me why the financial market fluctuation from current day to the next day behaves like this? Just summarize the reason of the decision。
-    Your should provide a summary information and the id of the information to support your summary.
+train_prompt = """Given the following information, explain succinctly why the financial market fluctuation from the current day to the next day behaves as observed. Then return JSON only.
+    You must provide a summary and cite the id of the information that most supports your summary.
 
     ${investment_info}
 
     ${gr.complete_json_suffix_v2}
-    Your output should strictly conforms the following json format without any additional contents: {"summary_reason": string, "short_memory_index": number, "middle_memory_index": number, "long_memory_index": number, "reflection_memory_index": number}
+    Your output MUST be valid JSON and match exactly this schema (no extra text):
+    {
+      "summary_reason": string,
+      "short_memory_index": [{"memory_index": number}],
+      "middle_memory_index": [{"memory_index": number}],
+      "long_memory_index": [{"memory_index": number}],
+      "reflection_memory_index": [{"memory_index": number}],
+      "social_memory_index": [{"memory_index": number}]
+    }
+    Notes:
+    - Lists should contain exactly one object with key "memory_index" when information exists.
+    - If a memory layer has no information, still return it with one object: [{"memory_index": -1}].
 """
 # When cumulative return is positive or zero, you are a risk-seeking investor, positive information have a greater influence on your investment decisions, while negative information have a lesser impact.
 # But when cumulative return is negative, you are a risk-averse investor, negative information have a greater influence on your investment decisions, while positive information have a lesser impact.
-test_prompt = """ Given the information, can you make an investment decision? Just summarize the reason of the decision.
-    please consider only the available short-term information, the mid-term information, the long-term information, the reflection-term information.
-    please consider the momentum of the historical stock price.
-    When cumulative return is positive or zero, you are a risk-seeking investor.
-    please consider how much share of the stock the investor holds now.   
-    You should provide exactly one of the following investment decisions: buy or sell.
-    When it is really hard to make a 'buy'-or-'sell' decision, you could go with 'hold' option.
-    You also need to provide the id of the information to support your decision.
+test_prompt = """Given the information, make an investment decision and summarize the reason. Return JSON only.
+    Consider available short-, mid-, long-, reflection-term, and social signals information, and the momentum of historical stock prices.
+    When cumulative return is positive or zero, you are a risk-seeking investor. Also consider current position size.
+    Your investment_decision MUST be exactly one of: "buy", "sell", or "hold" (lowercase, no extra words).
+    Provide the id of the information that supports your decision.
 
     ${investment_info}
 
-    ${gr.complete_json_suffix_v2} }
+    ${gr.complete_json_suffix_v2}
+    Your output MUST be valid JSON and match exactly this schema (no extra text):
+    {
+      "investment_decision": "buy" | "sell" | "hold",
+      "summary_reason": string,
+      "short_memory_index": [{"memory_index": number}],
+      "middle_memory_index": [{"memory_index": number}],
+      "long_memory_index": [{"memory_index": number}],
+      "reflection_memory_index": [{"memory_index": number}],
+      "social_memory_index": [{"memory_index": number}]
+    }
+    Notes:
+    - Lists should contain exactly one object with key "memory_index" when information exists.
+    - If a memory layer has no information, still return it with one object: [{"memory_index": -1}].
 """

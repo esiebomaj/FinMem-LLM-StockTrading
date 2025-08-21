@@ -480,6 +480,8 @@ class BrainDB:
         self.mid_term_memory = mid_term_memory
         self.long_term_memory = long_term_memory
         self.reflection_memory = reflection_memory
+        # optional modality memory
+        self.social_memory = None  # set in from_config if configured
         # removed ids
         self.removed_ids = []
         self.logger = logger
@@ -582,7 +584,7 @@ class BrainDB:
             clean_up_threshold_dict=config["reflection"]["clean_up_threshold_dict"],
             logger=logger,
         )
-        return cls(
+        obj = cls(
             emb_config=emb_config,
             agent_name=agent_name,
             id_generator=id_generator,
@@ -592,6 +594,27 @@ class BrainDB:
             reflection_memory=reflection_memory,
             logger=logger,
         )
+        # social memory (optional; fallback to short params if not provided)
+        social_cfg = config.get("social", None)
+        if social_cfg is not None:
+            obj.social_memory = MemoryDB(
+                db_name=f"{agent_name}_social",
+                id_generator=id_generator,
+                emb_config=emb_config,
+                jump_threshold_upper=social_cfg.get("jump_threshold_upper", config["short"]["jump_threshold_upper"]),
+                jump_threshold_lower=social_cfg.get("jump_threshold_lower", -999999999),
+                importance_score_initialization=get_importance_score_initialization_func(
+                    type=social_cfg.get("importance_score_initialization", config["short"]["importance_score_initialization"]),
+                    memory_layer="social",
+                ),
+                recency_score_initialization=R_ConstantInitialization(),
+                compound_score_calculation=LinearCompoundScore(),
+                importance_score_change_access_counter=LinearImportanceScoreChange(),
+                decay_function=ExponentialDecay(**social_cfg.get("decay_params", config["short"]["decay_params"])),
+                clean_up_threshold_dict=social_cfg.get("clean_up_threshold_dict", config["short"]["clean_up_threshold_dict"]),
+                logger=logger,
+            )
+        return obj
 
     def add_memory_short(
         self, symbol: str, date: date, text: Union[List[str], str]
@@ -613,6 +636,13 @@ class BrainDB:
     ) -> None:
         self.reflection_memory.add_memory(symbol, date, text)
 
+    def add_memory_social(
+        self, symbol: str, date: date, text: Union[List[str], str]
+    ) -> None:
+        if self.social_memory is None:
+            return
+        self.social_memory.add_memory(symbol, date, text)
+
     def query_short(
         self, query_text: str, top_k: int, symbol: str
     ) -> Tuple[List[str], List[int]]:
@@ -632,6 +662,13 @@ class BrainDB:
         self, query_text: str, top_k: int, symbol: str
     ) -> Tuple[List[str], List[int]]:
         return self.reflection_memory.query(query_text, top_k, symbol)
+
+    def query_social(
+        self, query_text: str, top_k: int, symbol: str
+    ) -> Tuple[List[str], List[int]]:
+        if self.social_memory is None:
+            return [], []
+        return self.social_memory.query(query_text, top_k, symbol)
 
     def update_access_count_with_feed_back(
         self, symbol: str, ids: Union[List[int], int], feedback: int
@@ -677,6 +714,17 @@ class BrainDB:
                 symbol, ids, feedback_list
             )
         )
+        ids = [i for i in ids if i not in success_ids]
+        feedback_list = list(repeat(feedback, len(ids)))
+        if not ids:
+            return
+        # social memory (optional)
+        if self.social_memory is not None:
+            success_ids.extend(
+                self.social_memory.update_access_count_with_feed_back(
+                    symbol, ids, feedback_list
+                )
+            )
 
     def step(self) -> None:
         # first decay then clean up
@@ -704,6 +752,13 @@ class BrainDB:
             self.logger.info(f"reflection term memory {cur_symbol}")
             for i in range(len(cur_memory)):
                 self.logger.info(f"memory: {cur_memory[i]}")
+        if self.social_memory is not None:
+            self.removed_ids.extend(self.social_memory.step())
+            for cur_symbol in self.social_memory.universe:
+                cur_memory = self.social_memory.universe[cur_symbol]["score_memory"]
+                self.logger.info(f"social term memory {cur_symbol}")
+                for i in range(len(cur_memory)):
+                    self.logger.info(f"memory: {cur_memory[i]}")
 
         # then jump
         self.logger.info("Memory jump starts...")
@@ -797,6 +852,10 @@ class BrainDB:
         self.reflection_memory.save_checkpoint(
             name="reflection_memory", path=path, force=force
         )
+        if self.social_memory is not None:
+            self.social_memory.save_checkpoint(
+                name="social_memory", path=path, force=force
+            )
 
     @classmethod
     def load_checkpoint(cls, path: str):
@@ -816,7 +875,7 @@ class BrainDB:
         reflection_memory = MemoryDB.load_checkpoint(
             os.path.join(path, "reflection_memory")
         )
-        return cls(
+        obj = cls(
             agent_name=state_dict["agent_name"],
             id_generator=state_dict["id_generator"],
             short_term_memory=short_term_memory,
@@ -826,3 +885,8 @@ class BrainDB:
             logger=state_dict["logger"],
             emb_config=state_dict["emb_config"]
         )
+        # try load optional social
+        social_path = os.path.join(path, "social_memory")
+        if os.path.exists(social_path):
+            obj.social_memory = MemoryDB.load_checkpoint(social_path)
+        return obj

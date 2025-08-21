@@ -80,9 +80,27 @@ class MarketEnvironment:
         cur_filing_k = self.env_data[self.cur_date]["filing_k"]
         cur_filing_q = self.env_data[self.cur_date]["filing_q"]
         if self.env_data[self.cur_date]["news"] != {}:
-            cur_news = self.env_data[self.cur_date]["news"]
+            cur_news = self.env_data[self.cur_date]["news"].copy()
         else:
-            cur_news = {self.symbol: ''}
+            # ensure list type so social snippets can be appended
+            cur_news = {self.symbol: []}
+
+        # augment news with social snippets (if available) without changing schema
+        social_snippets = []
+        social_agg = self.env_data[self.cur_date].get("social_agg", {}).get(self.symbol, [])
+        # take last few windows to limit length
+        for w in social_agg[-3:]:
+            try:
+                ts = w.get("t", "")
+                mean_sent = float(w.get("mean_sent", 0.0))
+                n_posts = int(w.get("n_posts", 0))
+                social_snippets.append(
+                    f"[SOCIAL {ts}] mean_sent={mean_sent:.2f}; n_posts={n_posts}"
+                )
+            except Exception:
+                continue
+        if isinstance(cur_news.get(self.symbol, []), list) and social_snippets:
+            cur_news[self.symbol] = cur_news.get(self.symbol, []) + social_snippets
             
         cur_record = {
             symbol: future_price[symbol] - cur_price[symbol]  # type: ignore

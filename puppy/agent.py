@@ -151,6 +151,15 @@ class LLMAgent(Agent):
         # records
         self.reflection_result_series_dict = {}
         self.access_counter = {}
+        # retrieval fusion weights (allocation-based)
+        # weights apply to: short, mid, long, reflection, social (if available)
+        self.retrieval_weights = {
+            "short": 0.8,
+            "mid": 0.8,
+            "long": 0.6,
+            "reflection": 0.6,
+            "social": 1.0,
+        }
 
     @classmethod
     def from_config(cls, config: Dict[str, Any]) -> "LLMAgent":
@@ -177,17 +186,62 @@ class LLMAgent(Agent):
             )
 
     def _handling_news(self, cur_date: date, news: List[str]) -> None:
-        if news != {}:
+        # Only record when there is at least one non-empty news item
+        if news:
             self.brain.add_memory_short(
                 symbol=self.trading_symbol, date=cur_date, text=news
+            )
+
+    def _handling_social(self, cur_date: date, social_snippets: List[str]) -> None:
+        if social_snippets and getattr(self.brain, "social_memory", None) is not None:
+            try:
+                self.logger.info(f"Ingesting {len(social_snippets)} social snippet(s) for {self.trading_symbol} on {cur_date}")
+                if social_snippets:
+                    self.logger.info(f"First social snippet: {social_snippets[0]}")
+            except Exception:
+                pass
+            self.brain.add_memory_social(
+                symbol=self.trading_symbol, date=cur_date, text=social_snippets
             )
     
     def __query_info_for_reflection(self, run_mode: RunMode):
         # sourcery skip: low-code-quality
         self.logger.info(f"Symbol: {self.trading_symbol}\n")
+        # allocate per-layer top_k by weights
+        layers = ["short", "mid", "long", "reflection"]
+        if getattr(self.brain, "social_memory", None) is not None:
+            layers.append("social")
+        total_weight = sum(self.retrieval_weights.get(l, 0.0) for l in layers)
+        total_k = max(self.top_k, 1)
+        alloc = {l: 0 for l in layers}
+        # initial floor allocation
+        for l in layers:
+            w = self.retrieval_weights.get(l, 0.0)
+            alloc[l] = int((w / total_weight) * total_k) if total_weight > 0 else 0
+        # ensure at least 1 for non-zero weight layers
+        for l in layers:
+            if self.retrieval_weights.get(l, 0.0) > 0 and alloc[l] == 0:
+                alloc[l] = 1
+        # adjust to match total_k
+        cur_sum = sum(alloc.values())
+        while cur_sum > total_k:
+            # reduce from smallest weight layer with alloc>0
+            candidates = sorted(layers, key=lambda x: (self.retrieval_weights.get(x, 0.0), alloc[x]))
+            for l in candidates:
+                if alloc[l] > 0:
+                    alloc[l] -= 1
+                    break
+            cur_sum = sum(alloc.values())
+        while cur_sum < total_k:
+            # add to largest weight layer
+            candidates = sorted(layers, key=lambda x: self.retrieval_weights.get(x, 0.0), reverse=True)
+            alloc[candidates[0]] += 1
+            cur_sum = sum(alloc.values())
+        self.logger.info(f"Retrieval weights: {self.retrieval_weights}; allocations: {alloc}\n")
+
         cur_short_queried, cur_short_memory_id = self.brain.query_short(
             query_text=self.character_string,
-            top_k=self.top_k,
+            top_k=alloc.get("short", 0),
             symbol=self.trading_symbol,
         )
         if self.model_name.startswith("tgi"):
@@ -210,7 +264,7 @@ class LLMAgent(Agent):
 
         cur_mid_queried, cur_mid_memory_id = self.brain.query_mid(
             query_text=self.character_string,
-            top_k=self.top_k,
+            top_k=alloc.get("mid", 0),
             symbol=self.trading_symbol,
         )
         if self.model_name.startswith("tgi"):
@@ -231,7 +285,7 @@ class LLMAgent(Agent):
 
         cur_long_queried, cur_long_memory_id = self.brain.query_long(
             query_text=self.character_string,
-            top_k=self.top_k,
+            top_k=alloc.get("long", 0),
             symbol=self.trading_symbol,
         )
         if self.model_name.startswith("tgi"):
@@ -257,9 +311,20 @@ class LLMAgent(Agent):
             cur_reflection_memory_id,
         ) = self.brain.query_reflection(
             query_text=self.character_string,
-            top_k=self.top_k,
+            top_k=alloc.get("reflection", 0),
             symbol=self.trading_symbol,
         )
+
+        # social (optional)
+        cur_social_queried, cur_social_memory_id = ([], [])
+        if getattr(self.brain, "social_memory", None) is not None:
+            cur_social_queried, cur_social_memory_id = self.brain.query_social(
+                query_text=self.character_string,
+                top_k=alloc.get("social", 0),
+                symbol=self.trading_symbol,
+            )
+            for cur_id, cur_memory in zip(cur_social_memory_id, cur_social_queried):
+                self.logger.info(f"Top-k Social: {cur_id}: {cur_memory}\n")
         if self.model_name.startswith("tgi"):
             cur_reflection_queried_truc, cur_reflection_num_tokens = (
                 self.truncator.process_list_of_texts(
@@ -310,6 +375,8 @@ class LLMAgent(Agent):
                     cur_long_memory_id_truc,
                     cur_reflection_queried_truc,
                     cur_reflection_memory_id_truc,
+                    cur_social_queried,
+                    cur_social_memory_id,
                 )
             else:
                 return (
@@ -321,6 +388,8 @@ class LLMAgent(Agent):
                     cur_long_memory_id,
                     cur_reflection_queried,
                     cur_reflection_memory_id,
+                    cur_social_queried,
+                    cur_social_memory_id,
                 )
         elif run_mode == RunMode.Test:
             if self.model_name.startswith("tgi"):
@@ -333,6 +402,8 @@ class LLMAgent(Agent):
                     cur_long_memory_id_truc,
                     cur_reflection_queried_truc,
                     cur_reflection_memory_id_truc,
+                    cur_social_queried,
+                    cur_social_memory_id,
                     cur_moment,  # type: ignore
                 )
             else:
@@ -345,6 +416,8 @@ class LLMAgent(Agent):
                     cur_long_memory_id,
                     cur_reflection_queried,
                     cur_reflection_memory_id,
+                    cur_social_queried,
+                    cur_social_memory_id,
                     cur_moment,  # type: ignore
                 )
 
@@ -368,6 +441,8 @@ class LLMAgent(Agent):
                 cur_long_memory_id,
                 cur_reflection_queried,
                 cur_reflection_memory_id,
+                cur_social_queried,
+                cur_social_memory_id,
             ) = self.__query_info_for_reflection(  # type: ignore
                 run_mode=run_mode
             )
@@ -384,6 +459,8 @@ class LLMAgent(Agent):
                 long_memory_id=cur_long_memory_id,
                 reflection_memory=cur_reflection_queried,
                 reflection_memory_id=cur_reflection_memory_id,
+                social_memory=cur_social_queried,
+                social_memory_id=cur_social_memory_id,
                 future_record=cur_record,  # type: ignore
                 logger=self.logger,
             )
@@ -397,6 +474,8 @@ class LLMAgent(Agent):
                 cur_long_memory_id,
                 cur_reflection_queried,
                 cur_reflection_memory_id,
+                cur_social_queried,
+                cur_social_memory_id,
                 cur_moment,
             ) = self.__query_info_for_reflection(  # type: ignore
                 run_mode=run_mode
@@ -414,6 +493,8 @@ class LLMAgent(Agent):
                 long_memory_id=cur_long_memory_id,
                 reflection_memory=cur_reflection_queried,
                 reflection_memory_id=cur_reflection_memory_id,
+                social_memory=cur_social_queried,
+                social_memory_id=cur_social_memory_id,
                 momentum=cur_moment,
                 logger=self.logger,
             )
@@ -513,6 +594,18 @@ class LLMAgent(Agent):
                 feedback=feedback,
             )
 
+    def __update_social_memory_access_counter(
+        self,
+        feedback: Dict[str, Union[int, date]],
+        cur_memory: Dict[str, Any],
+    ) -> None:
+        if "social_memory_index" in cur_memory:
+            self.__update_access_counter_sub(
+                cur_memory=cur_memory,
+                layer_index_name="social_memory_index",
+                feedback=feedback,
+            )
+
     def __update_access_counter_sub(self, cur_memory, layer_index_name, feedback):
         if cur_memory[layer_index_name] is not None:
             cur_ids = []
@@ -561,6 +654,9 @@ class LLMAgent(Agent):
             self.__update_reflection_memory_access_counter(
                 feedback=feedback, cur_memory=cur_memory
             )
+            self.__update_social_memory_access_counter(
+                feedback=feedback, cur_memory=cur_memory
+            )
 
     def step(
         self,
@@ -581,8 +677,15 @@ class LLMAgent(Agent):
         self._handling_filings(
             cur_date=cur_date, filing_q=cur_filing_q, filing_k=cur_filing_k  # type: ignore
         )
-        # 2. handling news
-        self._handling_news(cur_date=cur_date, news=cur_news)
+        # 2. split social snippets from news and route
+        if isinstance(cur_news, list):
+            social_snippets = [n for n in cur_news if isinstance(n, str) and n.startswith("[SOCIAL ")]
+            clean_news = [n for n in cur_news if not (isinstance(n, str) and n.startswith("[SOCIAL "))]
+        else:
+            social_snippets = []
+            clean_news = cur_news
+        self._handling_news(cur_date=cur_date, news=clean_news)
+        self._handling_social(cur_date=cur_date, social_snippets=social_snippets)
         # 3. update the price to portfolio
         self.portfolio.update_market_info(
             new_market_price_info=cur_price,

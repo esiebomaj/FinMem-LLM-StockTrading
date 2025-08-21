@@ -14,6 +14,7 @@ from .prompts import (
     mid_memory_id_desc,
     long_memory_id_desc,
     reflection_memory_id_desc,
+    social_memory_id_desc,
     train_prompt,
     train_memory_id_extract_prompt,
     train_trade_reason_summary,
@@ -58,11 +59,13 @@ def _train_reflection_factory(
     mid_id_list: List[int],
     long_id_list: List[int],
     reflection_id_list: List[int],
+    social_id_list: Union[List[int], None] = None,
 ):
     LongMem = _train_memory_factory("long-level", long_id_list)
     MidMem = _train_memory_factory("mid-level", mid_id_list)
     ShortMem = _train_memory_factory("short-level", short_id_list)
     ReflectionMem = _train_memory_factory("reflection-level", reflection_id_list)
+    SocialMem = _train_memory_factory("social-level", social_id_list or [-1, -1])
 
     class InvestInfo(BaseModel):
         if reflection_id_list:
@@ -85,6 +88,11 @@ def _train_reflection_factory(
                 ...,
                 description=short_memory_id_desc,
             )
+        if social_id_list is not None:
+            social_memory_index: List[SocialMem] = Field(
+                ...,
+                description=social_memory_id_desc,
+            )
         summary_reason: str = Field(
             ...,
             description=train_trade_reason_summary,
@@ -98,11 +106,13 @@ def _test_reflection_factory(
     mid_id_list: List[int],
     long_id_list: List[int],
     reflection_id_list: List[int],
+    social_id_list: Union[List[int], None] = None,
 ):
     LongMem = _test_memory_factory("long-level", long_id_list)
     MidMem = _test_memory_factory("mid-level", mid_id_list)
     ShortMem = _test_memory_factory("short-level", short_id_list)
     ReflectionMem = _test_memory_factory("reflection-level", reflection_id_list)
+    SocialMem = _test_memory_factory("social-level", social_id_list or [-1, -1])
 
     class InvestInfo(BaseModel):
         investment_decision: str = Field(
@@ -134,6 +144,11 @@ def _test_reflection_factory(
                 ...,
                 description=reflection_memory_id_desc,
             )
+        if social_id_list is not None:
+            social_memory_index: List[SocialMem] = Field(
+                ...,
+                description=social_memory_id_desc,
+            )
 
     return InvestInfo
 
@@ -147,7 +162,11 @@ def _format_memories(
     long_memory_id: Union[List[int], None] = None,
     reflection_memory: Union[List[str], None] = None,
     reflection_memory_id: Union[List[int], None] = None,
+    social_memory: Union[List[str], None] = None,
+    social_memory_id: Union[List[int], None] = None,
 ) -> Tuple[
+    List[str],
+    List[int],
     List[str],
     List[int],
     List[str],
@@ -187,6 +206,16 @@ def _format_memories(
         reflection_memory = [reflection_memory[0], reflection_memory[0]]
         reflection_memory_id = [reflection_memory_id[0], reflection_memory_id[0]]  # type: ignore
 
+    if (social_memory is None) or len(social_memory) == 0:
+        social_memory = [
+            "No social signals information.",
+            "No social signals information.",
+        ]
+        social_memory_id = [-1, -1]
+    elif len(social_memory) == 1:
+        social_memory = [social_memory[0], social_memory[0]]
+        social_memory_id = [social_memory_id[0], social_memory_id[0]]  # type: ignore
+
     return (
         short_memory,
         short_memory_id,
@@ -196,6 +225,8 @@ def _format_memories(
         long_memory_id,
         reflection_memory,
         reflection_memory_id,
+        social_memory,
+        social_memory_id,
     )
 
 
@@ -220,6 +251,10 @@ def _delete_placeholder_info(validated_output: Dict[str, Any]) -> Dict[str, Any]
         and (validated_output["short_memory_index"][0]["memory_index"] == -1)
     ):
         del validated_output["short_memory_index"]
+    if "social_memory_index" in validated_output and (
+        (validated_output["social_memory_index"]) and (validated_output["social_memory_index"][0]["memory_index"] == -1)
+    ):
+        del validated_output["social_memory_index"]
 
     return validated_output
 
@@ -255,6 +290,8 @@ def _train_response_model_invest_info(
     long_memory_id: List[int],
     reflection_memory: List[str],
     reflection_memory_id: List[int],
+    social_memory: List[str],
+    social_memory_id: List[int],
 ):
     # pydantic reflection model
     response_model = _train_reflection_factory(
@@ -262,6 +299,7 @@ def _train_response_model_invest_info(
         mid_id_list=mid_memory_id,
         long_id_list=long_memory_id,
         reflection_id_list=reflection_memory_id,
+        social_id_list=social_memory_id,
     )
     # investment info + memories
     investment_info = train_investment_info_prefix.format(
@@ -291,6 +329,12 @@ def _train_response_model_invest_info(
             [f"{i[0]}. {i[1].strip()}" for i in zip(reflection_memory_id, reflection_memory)]
         )
         investment_info += "\n\n"
+    if social_memory:
+        investment_info += "The social signals information:\n"
+        investment_info += "\n".join(
+            [f"{i[0]}. {i[1].strip()}" for i in zip(social_memory_id, social_memory)]
+        )
+        investment_info += "\n\n"
 
     return response_model, investment_info
 
@@ -306,6 +350,8 @@ def _test_response_model_invest_info(
     long_memory_id: List[int],
     reflection_memory: List[str],
     reflection_memory_id: List[int],
+    social_memory: List[str],
+    social_memory_id: List[int],
     momentum: Union[int, None] = None,
 ):
     # pydantic reflection model
@@ -314,6 +360,7 @@ def _test_response_model_invest_info(
         mid_id_list=mid_memory_id,
         long_id_list=long_memory_id,
         reflection_id_list=reflection_memory_id,
+        social_id_list=social_memory_id,
     )
     # investment info + memories
     investment_info = test_investment_info_prefix.format(
@@ -344,6 +391,12 @@ def _test_response_model_invest_info(
             [f"{i[0]}. {i[1].strip()}" for i in zip(reflection_memory_id, reflection_memory)]
         )
         investment_info += "\n\n"
+    if social_memory:
+        investment_info += "The social signals information:\n"
+        investment_info += "\n".join(
+            [f"{i[0]}. {i[1].strip()}" for i in zip(social_memory_id, social_memory)]
+        )
+        investment_info += "\n\n"
     if momentum:
         investment_info += test_momentum_explanation
         investment_info = _add_momentum_info(momentum, investment_info)
@@ -367,6 +420,8 @@ def trading_reflection(
     long_memory_id: Union[List[int], None] = None,
     reflection_memory: Union[List[str], None] = None,
     reflection_memory_id: Union[List[int], None] = None,
+    social_memory: Union[List[str], None] = None,
+    social_memory_id: Union[List[int], None] = None,
 ) -> Dict[str, Any]:
     # format memories
     (
@@ -378,6 +433,8 @@ def trading_reflection(
         long_memory_id,
         reflection_memory,
         reflection_memory_id,
+        social_memory,
+        social_memory_id,
     ) = _format_memories(
         short_memory=short_memory,
         short_memory_id=short_memory_id,
@@ -387,6 +444,8 @@ def trading_reflection(
         long_memory_id=long_memory_id,
         reflection_memory=reflection_memory,
         reflection_memory_id=reflection_memory_id,
+        social_memory=social_memory,
+        social_memory_id=social_memory_id,
     )
 
     if run_mode == RunMode.Train:
@@ -402,6 +461,8 @@ def trading_reflection(
             long_memory_id=long_memory_id,
             reflection_memory=reflection_memory,
             reflection_memory_id=reflection_memory_id,
+            social_memory=social_memory,
+            social_memory_id=social_memory_id,
         )
         cur_prompt = train_prompt
     else:
@@ -416,13 +477,15 @@ def trading_reflection(
             long_memory_id=long_memory_id,
             reflection_memory=reflection_memory,
             reflection_memory_id=reflection_memory_id,
+            social_memory=social_memory,
+            social_memory_id=social_memory_id,
             momentum=momentum,
         )
         cur_prompt = test_prompt
 
     # prompt + validated output
     guard = gd.Guard.from_pydantic(
-        output_class=response_model, prompt=cur_prompt, num_reasks=1
+        output_class=response_model, prompt=cur_prompt, num_reasks=3
     )
 
     try:
@@ -442,9 +505,9 @@ def trading_reflection(
         ):
             logger.info(f"reflection failed for {symbol}")
             if run_mode == RunMode.Train:
-                return {"summary_reason": validated_outcomes.__dict__['reask'].__dict__['fail_results'][0].__dict__['error_message'], "short_memory_index": None, "middle_memory_index": None, "long_memory_index": None, "reflection_memory_index": None}
+                return {"summary_reason": validated_outcomes.__dict__['reask'].__dict__['fail_results'][0].__dict__['error_message'], "short_memory_index": None, "middle_memory_index": None, "long_memory_index": None, "reflection_memory_index": None, "social_memory_index": None}
             else:
-                return {"investment_decision" : "hold", "summary_reason": validated_outcomes.__dict__['reask'].__dict__['fail_results'][0].__dict__['error_message'], "short_memory_index": None, "middle_memory_index": None, "long_memory_index": None, "reflection_memory_index": None}
+                return {"investment_decision" : "hold", "summary_reason": validated_outcomes.__dict__['reask'].__dict__['fail_results'][0].__dict__['error_message'], "short_memory_index": None, "middle_memory_index": None, "long_memory_index": None, "reflection_memory_index": None, "social_memory_index": None}
         return _delete_placeholder_info(validated_outcomes.validated_output)
 
     except Exception as e:

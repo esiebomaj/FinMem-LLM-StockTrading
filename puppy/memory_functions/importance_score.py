@@ -22,6 +22,9 @@ def get_importance_score_initialization_func(
                     return I_SampleInitialization_Long()
                 case "reflection":
                     return I_SampleInitialization_Long()
+                case "social":
+                    # Social signals typically behave like short-term catalysts; start similar to short
+                    return I_SampleInitialization_Short()
                 case _:
                     raise ValueError("Invalid memory layer type")
         case _:
