@@ -43,6 +43,14 @@ This suite of Python scripts provides a comprehensive toolkit for generating *Fi
      b)The downloaded data is saved in the file `price.pkl`.
    - Produces five output files: `price.pkl`, `news.pkl`, `filing_q.pkl`, `filing_k.pkl`, and `env_data.pkl`.
 
+### Social Media (New)
+
+- Folder: `data-pipeline/social/`
+  - `01_SocialMedia_download.py`: Ingest Twitter/Reddit/Stocktwits (stubs included), writes `data/social/raw/social_raw.parquet`
+  - `02_Clean_Social.py`: Filters/lang/ticker mapping, writes `data/social/clean/social_clean.parquet`
+  - `03_Social_Sentiment.py`: Scores & aggregates per minute, writes `data/social/agg/social_agg.parquet` and `data/social/social.pkl`
+
+
 ### Sentiment Analysis
 
 8. **Sentiment Analysis by Ticker (`05-get_sentiment_by_ticker.py`):**

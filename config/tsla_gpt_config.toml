@@ -52,3 +52,9 @@ clean_up_threshold_dict = {recency_threshold=0.05, importance_threshold=5}
 importance_score_initialization = "sample"
 decay_params = {recency_factor=365.0, importance_factor=0.988}
 clean_up_threshold_dict = {recency_threshold=0.05, importance_threshold=5}
+
+[social]
+importance_score_initialization = "sample"
+decay_params = {recency_factor=3.0, importance_factor=0.95}
+clean_up_threshold_dict = {recency_threshold=0.05, importance_threshold=5}
+jump_threshold_upper = 60
