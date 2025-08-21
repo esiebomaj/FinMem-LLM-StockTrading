@@ -1,6 +1,6 @@
 # Arguments
-END_POINT_TEMPLATE = "https://data.alpaca.markets/v1beta1/news?start={start_date}&end={end_date}&limit=50&symbols={symbol}"
-END_POINT_TEMPLATE_LINK_PAGE = "https://data.alpaca.markets/v1beta1/news?limit=50&symbol={symbol}&page_token={page_token}"
+END_POINT_TEMPLATE = "https://data.alpaca.markets/v1beta1/news?start={start_date}&end={end_date}&symbols={symbol}"
+END_POINT_TEMPLATE_LINK_PAGE = "https://data.alpaca.markets/v1beta1/news?symbols={symbol}&page_token={page_token}"
 NUM_NEWS_PER_RECORD = 200
 MAX_ATTEMPTS = 5
 WAIT_TIME = 60
@@ -107,14 +107,15 @@ def query_one_record(args: Tuple[date, str]) -> None:
 
     with httpx.Client() as client:
         # first request
-        response = client.get(
-            END_POINT_TEMPLATE.format(
-                start_date=date.strftime("%Y-%m-%d"),
-                end_date=next_date.strftime("%Y-%m-%d"),
-                symbol=symbol,
-            ),
-            headers=request_header,
+        url = END_POINT_TEMPLATE.format(
+            start_date=date.strftime("%Y-%m-%d"),
+            end_date=next_date.strftime("%Y-%m-%d"),
+            symbol=symbol,
         )
+        print(url)
+        print(request_header)
+        response = client.get(url, headers=request_header)
+        print(response.status_code)
         if response.status_code != 200:
             print("[red]Hit limit[/red]")
             raise ScraperError(response.text)
@@ -124,12 +125,13 @@ def query_one_record(args: Tuple[date, str]) -> None:
 
         while next_page_token:
             try:
-                response = client.get(
-                    END_POINT_TEMPLATE_LINK_PAGE.format(
-                        symbol=symbol, page_token=next_page_token
-                    ),
-                    headers=request_header,
+                url = END_POINT_TEMPLATE_LINK_PAGE.format(
+                    symbol=symbol, page_token=next_page_token
                 )
+                print(url)
+                response = client.get(
+                    url, headers=request_header)
+
                 if response.status_code != 200:
                     raise ScraperError(response.text)
                 result = response.json()
@@ -144,6 +146,29 @@ def query_one_record(args: Tuple[date, str]) -> None:
 
 
 def main_sync() -> None:
+    def create_price_data():
+        import os
+        import pickle
+        import pandas as pd
+
+        price_pkl = 'data-pipeline/data/price/price.pkl'  # adjust if needed
+        out_parquet = 'data/03_primary/price_data.parquet'
+        os.makedirs(os.path.dirname(out_parquet), exist_ok=True)
+
+        with open(price_pkl, 'rb') as f:
+            price = pickle.load(f)  # {date: {'price': {ticker: value}}}
+
+        rows = []
+        for d, obj in price.items():
+            for t in obj.get('price', {}).keys():
+                rows.append({'est_time': pd.Timestamp(d), 'equity': t})
+
+        df = pd.DataFrame(rows).drop_duplicates()
+        df.to_parquet(out_parquet)
+        print(f'Wrote {len(df)} rows to {out_parquet}')
+
+
+    create_price_data()
     # load data
     data = pl.read_parquet(os.path.join("data", "03_primary", "price_data.parquet"))
     if os.path.exists(os.path.join("data", "temp")):

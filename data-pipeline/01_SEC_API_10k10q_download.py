@@ -255,7 +255,7 @@ def request_content(filings: List[str], sections: List[str]) -> List[str]:
 
 if __name__ == "__main__":
     # load data
-    unique_equities = ['''Enter the tickers you want to download here as a list of str''']
+    unique_equities = ['TSLA']
 
     # get file index
     ten_k_index_table = get_index(unique_equities, "10-K")
@@ -317,4 +317,5 @@ if __name__ == "__main__":
     # filing_data = pl.concat([ten_k_df, ten_q_df, eight_k_df])
     filing_data = pl.concat([ten_k_df, ten_q_df])
     filing_data.write_parquet(os.path.join("data", "03_primary", "filing_data.parquet"))
+    filing_data.write_csv(os.path.join("data", "03_primary", "filing_data.csv"))
     logger.info("Program ends")

@@ -214,10 +214,19 @@ def adjust_trading_days(start_day, end_day, ticker, df):
     trading = []
 
     # Loop over each date in the input dataframe
+    print(df['date'])
+    print(yf_date)
     for day in df['date']:
+
         # While the day is not a trading day, add one day
+        
         while day not in yf_date:
+            # print(f'{day} is not a trading day, adding one day')
             day += timedelta(days=1)
+            if day > datetime.strptime(end_day, '%Y-%m-%d'):
+                break
+        else:
+            print(f'{day} is a trading day')
         # Append the adjusted trading day to the list
         trading.append(day)
 
@@ -253,27 +262,27 @@ def main(df, ticker, save_path, start_day, end_day):
     
     # Dropping duplicates and further cleaning
     df_drop_update = df_sorted.drop_duplicates(subset=['new_headline'], keep='first')
-    df_drop_update = df_drop_update.sort_values(by='dates', ascending=False)
+    df_drop_update = df_drop_update.sort_values(by='date', ascending=False)
     df_drop_reuters = clean_news(df_drop_update)
     df_remove_spaces = remove_spaces(df_drop_reuters, ['new_headline', 'body'])
 
     # More deduplication and cleaning
     df_cleaned = df_remove_spaces.drop_duplicates(subset=['temp_body'], keep='first')
     df_cleaned = df_cleaned.drop_duplicates(subset=['temp_new_headline'], keep='first')
-    df_final = df_cleaned.sort_values(by='dates')
+    df_final = df_cleaned.sort_values(by='date')
 
     # Resetting symbols and timestamps, and cleaning text
     replace_column_values(df_final, 'symbols', ticker)
-    df_final['dates'] = df_final['dates'].str[:19]
-    df_final['dates'] = pd.to_datetime(df_final['dates'])
-    df_final['date'] = df_final['dates'].apply(calculate_date)
+    df_final['date'] = df_final['date'].str[:19]
+    df_final['date'] = pd.to_datetime(df_final['date'])
+    df_final['date'] = df_final['date'].apply(calculate_date)
     df_final['cleaned_body'] = df_final['body'].apply(clean_text)
 
     # Dropping duplicates post-cleaning
     df_final = df_final.drop_duplicates(subset=['cleaned_body'], keep='first')
 
     # Dropping temporary columns
-    df_final = df_final.drop(columns=['item_id', 'update_number', 'headline', 'temp_body', 'temp_new_headline', 'body', 'dates'])
+    df_final = df_final.drop(columns=['update_number', 'headline', 'temp_body', 'temp_new_headline', 'body'])
 
     # Save and read CSV for dropping similar records
     # If you employ the drop_similar_records function as shown below:
@@ -302,10 +311,12 @@ def main(df, ticker, save_path, start_day, end_day):
     # print(df_drop_similar.head(10))
 
 if __name__ == "__main__":
-    ticker = 'PFE'
-    df = pd.read_csv('PFE2021-08-01-2023-05-30.csv')
-    save_path = 'cleaned_PFE2021-08-01-2023-05-30.csv'
-    main(df, ticker, save_path)
+    ticker = 'TSLA'
+    df = pd.read_csv('data-pipeline/data/raw_data/TSLA.csv')
+    save_path = 'data-pipeline/data/cleaned_data/TSLA_cleaned.csv'
+    start_day = '2025-01-01'
+    end_day = '2025-08-15'
+    main(df, ticker, save_path, start_day, end_day)
 
 # PFE,JPM,XOM,GS,C,MRNA,CVX,GM,F,MS,BAC,JNJ,WMT,NVDA,DIS,MRK
 
