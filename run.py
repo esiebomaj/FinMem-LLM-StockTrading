@@ -8,6 +8,7 @@ from tqdm import tqdm
 from dotenv import load_dotenv
 from datetime import datetime
 from typing import Union
+import csv
 from puppy import MarketEnvironment, LLMAgent, RunMode
 
 
@@ -58,6 +59,11 @@ def sim_func(
         "--trained-agent-path",
         help="Only used in test mode, the path of trained agent",
     ),
+    csv_out: Union[str, None] = typer.Option(
+        os.path.join("data", "09_results", "sim_results.csv"),
+        "--csv-out",
+        help="Optional path to write per-step results CSV",
+    ),
 ) -> None:
     # load config
     config = toml.load(config_path)
@@ -98,6 +104,27 @@ def sim_func(
         the_agent = LLMAgent.load_checkpoint(path=os.path.join(trained_agent_path, "agent_1"))  # type: ignore
     # start simulation
     pbar = tqdm(total=environment.simulation_length)
+    # prepare CSV writer if requested
+    csv_writer = None
+    csv_file = None
+    if csv_out is not None:
+        os.makedirs(os.path.dirname(csv_out), exist_ok=True)
+        file_exists = os.path.exists(csv_out) and os.path.getsize(csv_out) > 0
+        csv_file = open(csv_out, mode="a", newline="")
+        csv_writer = csv.writer(csv_file)
+        if not file_exists:
+            csv_writer.writerow([
+                "date",
+                "price",
+                "record",
+                "investment_decision",
+                "summary_reason",
+                "short_memory_index",
+                "middle_memory_index",
+                "long_memory_index",
+                "reflection_memory_index",
+                "social_memory_index",
+            ])
     while True:
         logger.info(f"Step {the_agent.counter}")
         the_agent.counter += 1
@@ -107,6 +134,29 @@ def sim_func(
         if market_info[-1]:  # if done break
             break
         the_agent.step(market_info=market_info, run_mode=run_mode_var)  # type: ignore
+        # write CSV row if enabled
+        if csv_writer is not None and market_info[0] is not None:
+            cur_date = market_info[0]
+            cur_price = market_info[1]
+            cur_record = market_info[-2]
+            result = the_agent.reflection_result_series_dict.get(cur_date, {})
+            def _first_idx(lst):
+                try:
+                    return int((lst or [{"memory_index": -1}])[0].get("memory_index", -1))
+                except Exception:
+                    return -1
+            csv_writer.writerow([
+                cur_date,
+                cur_price,
+                cur_record,
+                result.get("investment_decision", ""),
+                result.get("summary_reason", ""),
+                _first_idx(result.get("short_memory_index")),
+                _first_idx(result.get("middle_memory_index")),
+                _first_idx(result.get("long_memory_index")),
+                _first_idx(result.get("reflection_memory_index")),
+                _first_idx(result.get("social_memory_index")),
+            ])
         pbar.update(1)
         # save checkpoint every time, openai api is not stable
         the_agent.save_checkpoint(path=checkpoint_path, force=True)
@@ -114,6 +164,9 @@ def sim_func(
     # save result after finish
     the_agent.save_checkpoint(path=result_path, force=True)
     environment.save_checkpoint(path=result_path, force=True)
+    # close CSV if opened
+    if csv_file is not None:
+        csv_file.close()
 
 
 @app.command(
